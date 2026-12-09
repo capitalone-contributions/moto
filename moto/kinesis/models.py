@@ -5,7 +5,7 @@ import json
 import re
 from base64 import b64decode, b64encode
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from gzip import GzipFile
 from operator import attrgetter
 from typing import TYPE_CHECKING, Any
@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from moto.cloudwatch.models import cloudwatch_backends
 from moto.core.base_backend import BackendDict, BaseBackend
 from moto.core.common_models import BaseModel, CloudFormationModel
+from moto.core.resource_tagging import TaggableResourcesMixin, TaggedResource
 from moto.core.utils import unix_time, utcnow
 from moto.moto_api._internal import mock_random as random
 from moto.utilities.paginator import paginate
@@ -582,7 +583,9 @@ class Stream(CloudFormationModel):
         return self.stream_name
 
 
-class KinesisBackend(BaseBackend):
+class KinesisBackend(BaseBackend, TaggableResourcesMixin):
+    SERVICE_NAMESPACE = "kinesis"
+
     def __init__(self, region_name: str, account_id: str):
         super().__init__(region_name, account_id)
         self.streams: dict[str, Stream] = OrderedDict()
@@ -1095,6 +1098,23 @@ class KinesisBackend(BaseBackend):
             "OnDemandStreamCount": 0,
             "OnDemandStreamCountLimit": 50,
         }
+
+    # Resource Groups Tagging API (TaggableResourcesMixin method overrides)
+    def iter_tagged_resources(self) -> Iterator[TaggedResource]:
+        for stream in self.streams.values():
+            yield TaggedResource(
+                arn=stream.arn,
+                tags=dict(stream.tags),
+                resource_type="kinesis:stream",
+            )
+
+    def tag_resource(self, arn: str, tags: dict[str, str]) -> None:
+        self.add_tags_to_stream(stream_arn=arn, stream_name=None, tags=tags)
+
+    def untag_resource(self, arn: str, tag_keys: list[str]) -> None:
+        self.remove_tags_from_stream(
+            stream_arn=arn, stream_name=None, tag_keys=tag_keys
+        )
 
 
 kinesis_backends = BackendDict(KinesisBackend, "kinesis")
